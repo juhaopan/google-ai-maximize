@@ -20,7 +20,7 @@ import { inspectMedia } from './gemini/features/media-bytes.js';
 import { stagedBytes, withStage } from './gemini/direct/media.js';
 import { sensitiveFile, sensitivePath } from './gemini/sensitive.js';
 import { refusal } from './refusals.js';
-import { installer, localPath, venvPython } from './platform.js';
+import { installer, localPath, venvPython, windowReasons } from './platform.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const worker = join(root, 'direct', 'flow.py');
@@ -194,6 +194,7 @@ const reasons = {
   INVALID_PROXY: '代理地址无效，请检查 GAM_PROXY。',
   INVALID_REQUEST: '请求内容无效。',
   NOT_INSTALLED: '缺少 Python 环境，请在项目目录运行 ' + installer + '。',
+  ...windowReasons,
   CONSENT_REQUIRED: 'Flow 弹出了需要账号本人处理的窗口，服务不代点。',
   PAGE_CHANGED: 'Flow 页面和预期不一样，可能改版了。',
   VERIFICATION_REQUIRED: 'Google 要求人机验证，需要本人在专用浏览器里处理。',
@@ -228,7 +229,8 @@ export class FlowError extends Error {
   constructor(code, remoteState, detail, note = '', account) {
     const known = Object.hasOwn(reasons, code) ? code : 'WORKER_ERROR';
     if (known === 'LOGIN_REQUIRED') detail = undefined;
-    const words = typeof detail === 'string' && detail.trim() ? `页面情况：${detail.trim().slice(0, 300)} ` : '';
+    const words = typeof detail === 'string' && detail.trim()
+      ? `${Object.hasOwn(windowReasons, known) ? '' : '页面情况：'}${detail.trim().slice(0, 300)} ` : '';
     super(known === 'LOGIN_REQUIRED' ? 'LOGIN_REQUIRED: ' + loginMessage(account) + states[remoteState]
       : `${known}: ${reasons[known]}${words}${note}${states[remoteState]}`);
     this.code = known;

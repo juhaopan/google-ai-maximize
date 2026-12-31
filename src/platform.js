@@ -46,6 +46,12 @@ export function systemPath(path) {
 // writes that driver. direct/login_pools.py reads the same switch.
 const windowsOnlyPools = new Set(['aistudio', 'aimode', 'flow']);
 export const poolSupported = pool => windows || !windowsOnlyPools.has(pool) || process.env.GAM_ALL_POOLS === '1';
+// What the page driver of macOS (direct/mac_window.py) says before it opens anything: the system
+// has to let it. What it adds are its own words, not something a page said.
+export const windowReasons = {
+  ACCESSIBILITY_REQUIRED: 'macOS 还没有允许本服务使用“辅助功能”，没法操作网页。请本人打开 系统设置 → 隐私与安全性 → 辅助功能，把下面这个程序的开关打开，再重试。',
+  SCREEN_LOCKED: '这台 Mac 的屏幕锁着。系统在锁屏时不让别的程序读取浏览器窗口，解锁以后再试。',
+};
 export const unsupportedPool = 'AI Studio、AI Mode 和 Flow 靠 Windows 界面自动化操作网页，这台电脑的系统暂不支持。Gemini、Notebook 和 Flow Music 可以照常使用。';
 
 // The name Node.js was started under, where the launcher passed it on. A package manager keeps

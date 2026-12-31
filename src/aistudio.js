@@ -16,7 +16,7 @@ import { inspectMedia, maxMediaBytes } from './gemini/features/media-bytes.js';
 import { checkAudio, createTranscribeTool } from './aistudio-transcribe.js';
 import { refusal } from './refusals.js';
 import { createVideoTool } from './aistudio-video.js';
-import { installer, localPath, venvPython } from './platform.js';
+import { installer, localPath, venvPython, windowReasons } from './platform.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const worker = join(root, 'direct', 'aistudio.py');
@@ -133,6 +133,7 @@ const reasons = {
   INVALID_PROXY: '代理地址无效，请检查 GAM_PROXY。',
   INVALID_REQUEST: '请求内容无效。',
   NOT_INSTALLED: '缺少 Python 环境，请在项目目录运行 ' + installer + '。',
+  ...windowReasons,
   CONSENT_REQUIRED: 'AI Studio 有需要账号本人同意的内容。请本人在终端运行 node src/accounts-cli.js aistudio-setup <账号别名> 开通。',
   MODEL_UNAVAILABLE: '这个账号的页面上用不了这个模型。',
   UNSUPPORTED_SETTING: '这个模型不支持所选的设置。',
@@ -162,7 +163,8 @@ export class StudioError extends Error {
   constructor(code, remoteState, detail, account = '<账号别名>', note = '') {
     const known = Object.hasOwn(reasons, code) ? code : 'WORKER_ERROR';
     if (known === 'LOGIN_REQUIRED') detail = undefined;
-    const words = typeof detail === 'string' && detail.trim() ? `页面情况：${detail.trim().slice(0, 300)} ` : '';
+    const words = typeof detail === 'string' && detail.trim()
+      ? `${Object.hasOwn(windowReasons, known) ? '' : '页面情况：'}${detail.trim().slice(0, 300)} ` : '';
     super(known === 'LOGIN_REQUIRED' ? 'LOGIN_REQUIRED: ' + loginMessage(account) + states[remoteState]
       : `${known}: ${reasons[known].replace('<账号别名>', account)}${words}${note}${states[remoteState]}`);
     this.code = known;

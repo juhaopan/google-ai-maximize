@@ -1,4 +1,5 @@
-"""AI Studio web page worker: one request per process, driven through Windows UI Automation.
+"""AI Studio web page worker: one request per process, driven through Windows UI Automation, or
+on macOS through the accessibility interface (mac_window.py).
 
 A request is a prompt for a text model, with local files and a JSON schema if wanted, a text
 to be read aloud, a description of music (aistudio_music.py) or of a picture (aistudio_image.py).
@@ -657,14 +658,22 @@ def save_downloads_to(profile, folder):
         raise Failure("INVALID_PROFILE", "没能设置专用浏览器的下载目录。") from None
 
 
+def window_of(exe, profile):
+    """The window as this system lets it be worked."""
+    if sys.platform == "darwin":
+        from mac_window import Window as MacWindow
+        return MacWindow(exe, profile)
+    return Window(exe, profile)
+
+
 @contextmanager
 def opened(exe, profile, url, downloads=None):
     browser.require_closed(exe, profile)
     if downloads:
         save_downloads_to(profile, downloads)
+    window = window_of(exe, profile)
     # Windows ends the browser with this process, however it ends.
     job = browser.browser_job()
-    window = Window(exe, profile)
     try:
         # The speech page plays what it made.
         window.launch(url, job, *(["--mute-audio"] if downloads else []))

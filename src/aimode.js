@@ -11,7 +11,7 @@ import { aiModeAccounts, aiModeStatus, notePause, noteQuota, noteRest, noteSucce
 import { localTime } from './aistudio-accounts.js';
 import { environmentKeys, recordTiming } from './gemini/direct.js';
 import { refusal } from './refusals.js';
-import { installer, venvPython } from './platform.js';
+import { installer, venvPython, windowReasons } from './platform.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const worker = join(root, 'direct', 'aimode.py');
@@ -56,6 +56,7 @@ const reasons = {
   INVALID_PROXY: '代理地址无效，请检查 GAM_PROXY。',
   INVALID_REQUEST: '请求内容无效。',
   NOT_INSTALLED: '缺少 Python 环境，请在项目目录运行 ' + installer + '。',
+  ...windowReasons,
   CONSENT_REQUIRED: 'AI Mode 有需要账号本人同意的内容，服务不代点。',
   PAGE_CHANGED: 'Google 的页面或回复和预期不一样，可能改版了。',
   MODEL_UNAVAILABLE: '没能在页面上选中指定的模型。',
@@ -81,7 +82,8 @@ export class AiModeError extends Error {
     // A code nobody listed is passed on as it is, rather than hidden behind a general one.
     const known = typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,40}$/.test(code) ? code : 'WORKER_ERROR';
     if (known === 'LOGIN_REQUIRED') detail = undefined;
-    const words = typeof detail === 'string' && detail.trim() ? `页面情况：${detail.trim().slice(0, 300)} ` : '';
+    const words = typeof detail === 'string' && detail.trim()
+      ? `${Object.hasOwn(windowReasons, known) ? '' : '页面情况：'}${detail.trim().slice(0, 300)} ` : '';
     super(known === 'LOGIN_REQUIRED' ? 'LOGIN_REQUIRED: ' + loginMessage(account) + states[remoteState]
       : `${known}: ${Object.hasOwn(reasons, known) ? reasons[known] : ''}${words}${note}${states[remoteState]}`);
     this.code = known;

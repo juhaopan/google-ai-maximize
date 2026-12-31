@@ -7,6 +7,7 @@ dependencies = [
     "comtypes>=1.4.13; sys_platform == 'win32'",
     "pywin32>=310; sys_platform == 'win32'",
     "cryptography>=45; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=11; sys_platform == 'darwin'",
     "notebooklm-py==0.8.7",
     "httpx[socks]==0.28.1",
 ]
