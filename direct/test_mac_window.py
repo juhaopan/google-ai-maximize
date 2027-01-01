@@ -221,6 +221,64 @@ class ActionTests(unittest.TestCase):
             window.press(lambda nodes: studio.find(nodes, BUTTON, "Busy"))
         self.assertFalse(studio.attempt(window, lambda nodes: studio.find(nodes, BUTTON, "Busy")))
 
+    def test_a_button_that_is_off_is_waited_for_and_not_pressed_while_off(self):
+        button = Element("AXButton", "Models", enabled=False)
+        window = window_on(button)
+        models = lambda nodes: next((n for n in nodes if n.name == "Models"), None)
+        with patch.object(mac_window, "wait_for", lambda check, *_, **__: check()):
+            with self.assertRaises(Unanswered):
+                window.press(models)
+        self.assertEqual(button.done, [])
+
+        def switched_on(check, *_, **__):
+            button.attributes["AXEnabled"] = True
+            return check()
+
+        with patch.object(mac_window, "wait_for", switched_on):
+            self.assertTrue(window.press(models))
+        self.assertEqual(button.done, ["AXPress"])
+
+    def test_a_cell_of_a_table_is_named_by_its_words(self):
+        cell = Element("AXCell", children=[Element("AXGroup", children=[Element("AXStaticText", "threading")]),
+                                           Element("AXStaticText", " and more")])
+        window = window_on(Element("AXTable", children=[
+            Element("AXRow", children=[cell, Element("AXCell")]),
+            Element("AXColumn", children=[cell]), Element("AXGroup", children=[cell])]))
+        self.assertEqual([node.name for node in window.nodes() if node.type == 29], ["", "threading and more", ""])
+
+    def test_the_words_between_two_elements_come_a_line_for_each_block(self):
+        # The page's words as one run, as the system gives them; markers are places in it.
+        page = "Title" "First line." "chip+1" "Second line." "\ufffc" "Footer"
+        block_ends = [page.index(part) + len(part) for part in ("Title", "chip+1", "Second line.", "\ufffc", "Footer")]
+        block_ends.insert(1, page.index("chip+1"))  # the chip stands in a block of its own
+        spans = {}
+
+        def element(name, words_of):
+            made = Element("AXGroup", name)
+            at = page.index(words_of)
+            spans[made] = (at, at + len(words_of))
+            return made
+
+        head, chip, bar = element("head", "Title"), element("chip", "chip+1"), element("bar", "Footer")
+        window = window_on(head, chip, bar)
+
+        def parameterized(_, name, of, __):
+            if name == "AXTextMarkerRangeForUIElement":
+                return (0, spans[of]) if of in spans else (-25212, None)
+            if name == "AXTextMarkerRangeForUnorderedTextMarkers":
+                return 0, tuple(sorted(of))
+            if name == "AXStringForTextMarkerRange":
+                return 0, page[of[0]:of[1]]
+            after = [end for end in block_ends if end > of]
+            return (0, after[0]) if after else (-25212, None)
+
+        with patch.object(mac_window, "AXUIElementCopyParameterizedAttributeValue", parameterized), \
+                patch.object(mac_window, "AXTextMarkerRangeCopyStartMarker", lambda span: span[0]), \
+                patch.object(mac_window, "AXTextMarkerRangeCopyEndMarker", lambda span: span[1]):
+            self.assertEqual(window.text_between(head, bar, [chip]), "First line.\nSecond line.")
+            self.assertEqual(window.text_between(head, bar), "First line.\nchip+1\nSecond line.")
+            self.assertEqual(window.text_between(Element("AXGroup", "unknown"), bar), "")
+
     def test_text_boxes(self):
         box = Element("AXTextArea", "Enter a prompt", "cdk-textarea-autosize", value="")
         window = window_on(box)
@@ -275,6 +333,15 @@ class ActionTests(unittest.TestCase):
                          (True, False, None))
         self.assertEqual([window.chosen(named(name)) for name in ("Fast", "Thinking", "Low", "says nothing", "absent")],
                          [True, False, True, None, None])
+
+    def test_a_menu_entry_that_can_be_ticked_is_a_radio_button(self):
+        window = window_on(Element("AXMenu", children=[Element("AXMenuItem", "Hydrogen", value=1),
+                                                       Element("AXMenuItem", "Canvas", value=0),
+                                                       Element("AXMenuItem", "Add a file")]))
+        self.assertEqual([(node.name, node.type) for node in window.nodes() if node.type in (mac_window.RADIO, MENU_ITEM)],
+                         [("Hydrogen", mac_window.RADIO), ("Canvas", mac_window.RADIO), ("Add a file", MENU_ITEM)])
+        named = lambda name: lambda nodes: next((n for n in nodes if n.name == name), None)
+        self.assertEqual([window.chosen(named(name)) for name in ("Hydrogen", "Canvas", "Add a file")], [True, False, None])
 
     def test_patterns_under_the_names_of_ui_automation(self):
         fast, slider = Element("AXRadioButton", "Fast", value=1), Element("AXSlider", "Duration", value=8.0)

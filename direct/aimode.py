@@ -377,13 +377,21 @@ def words_of_reply(window):
     """The text of the reply, without the marks that name its sources.
 
     Its plain words are not all nodes of their own (those of list entries are not), so they are
-    taken from the page's text, between the heading of the reply and the toolbar.
+    taken from the page's text, between the heading of the reply and the toolbar. The window of
+    macOS has no text ranges and reads that itself.
     """
     pairs = window._pairs()
     nodes = [node for node, _ in pairs]
     head, bar = bounds(nodes)
     if bar is None:
         return ""
+    source_mark = lambda node: any(has(node, cls) for cls in ("PMDqCb", "vDOt8c", "DXXowe"))
+    if between := getattr(window, "text_between", None):
+        with suppress(Exception):
+            without = [element for node, element in pairs[head + 1:bar] if source_mark(node)]
+            text = tables(tidy(between(pairs[head][1], pairs[bar][1], without)), nodes[head + 1:bar])
+            if text:
+                return text
     with suppress(Exception):
         pattern = window._pattern(pairs[0][1], 10014, "IUIAutomationTextPattern")
         start, end = window.api.TextPatternRangeEndpoint_Start, window.api.TextPatternRangeEndpoint_End
@@ -392,7 +400,7 @@ def words_of_reply(window):
         rest.MoveEndpointByRange(end, pattern.RangeFromChild(pairs[bar][1]), start)
         parts, name = [], ""
         for node, element in pairs[head + 1:bar]:
-            if any(has(node, cls) for cls in ("PMDqCb", "vDOt8c", "DXXowe")):
+            if source_mark(node):
                 mark = pattern.RangeFromChild(element)
                 part = rest.Clone()
                 part.MoveEndpointByRange(end, mark, start)

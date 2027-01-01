@@ -6,10 +6,16 @@ Automation, so that the page rules of aistudio.py and of what builds on it hold 
 Where Chrome shows the two interfaces a different tree, this file makes up for it:
 
 - a switch is a check box here and a button there, as is a button that opens a menu;
-- a heading and a link carry their words themselves there, without a text node below them;
-- an entry of a list box is a text here, told from plain text by the class or id it carries.
+- a heading, a link and a cell of a table carry their words themselves there, the first two
+  without a text node below them;
+- a table lists its cells a second time under its columns and its header, which are not read;
+- an entry of a list box is a text here, told from plain text by the class or id it carries;
+- an entry of a menu that can be ticked is a radio button there, and a menu entry like any other
+  here, told apart by carrying a value.
 
-A slider cannot be given a number here, only stepped (see `slide`).
+A slider cannot be given a number here, only stepped (see `slide`). There are no text ranges as
+UI Automation has them, but text markers, which run the blocks of a page together (see
+`text_between`).
 
 Files are given to a page through the system's file dialog, which takes no path. It opens in
 the folder the browser last took a file from, so each file is put into a folder of the
@@ -30,8 +36,10 @@ import unicodedata
 from contextlib import suppress
 from pathlib import Path
 
-from ApplicationServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElementCopyAttributeValue,
-                                 AXUIElementCopyMultipleAttributeValues, AXUIElementCreateApplication,
+from ApplicationServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXTextMarkerRangeCopyEndMarker,
+                                 AXTextMarkerRangeCopyStartMarker, AXUIElementCopyAttributeValue,
+                                 AXUIElementCopyMultipleAttributeValues, AXUIElementCopyParameterizedAttributeValue,
+                                 AXUIElementCreateApplication,
                                  AXUIElementIsAttributeSettable, AXUIElementPerformAction,
                                  AXUIElementSetAttributeValue, AXUIElementSetMessagingTimeout, AXValueCreate,
                                  AXValueGetValue, kAXValueCGPointType, kAXValueCGSizeType)
@@ -61,6 +69,7 @@ ASKED = ("AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXDOMIde
 UNSUPPORTED = -25206  # the element has no such action
 OPENING_SECONDS = 15
 DIALOG_SECONDS = 8
+PRESS_SECONDS = 2  # how long a button that is switched off is waited for
 SIZE = (1500, 1000)
 # In the file dialog, which another process of the system draws: what it calls its parts.
 DIALOG, CONFIRM, CANCEL = "AXSheet", "OKButton", "CancelButton"
@@ -253,8 +262,8 @@ def remember_folder(profile, folder):
 
 
 def selected(element):
-    """Whether a radio button, tab or list entry is the chosen one. None when it says nothing."""
-    if attribute(element, "AXRole") == "AXRadioButton":
+    """Whether a radio button, tab, menu or list entry is the chosen one. None when it says nothing."""
+    if attribute(element, "AXRole") in ("AXRadioButton", "AXMenuItem"):
         value = attribute(element, "AXValue")
         return bool(value) if isinstance(value, (bool, int, float)) else None
     chosen = attribute(element, "AXSelected")
@@ -432,6 +441,8 @@ class Window:
             identifier = words(identifier)
             classes = " ".join(str(c) for c in items(classes))
             control = kind(role, subrole, bool(identifier or classes), listed)
+            if role == "AXMenuItem" and isinstance(value, (bool, int, float)):
+                control = RADIO  # one that can be ticked, as a model in AI Mode's menu
             name = words(title) or words(description)
             if role == "AXStaticText" and isinstance(value, str):
                 name = str(value) or name
@@ -440,14 +451,20 @@ class Window:
             link = ""
             if (control == LINK or depth == 0) and hasattr(address, "absoluteString"):
                 link = str(address.absoluteString() or "")
+            at = len(pairs)
             pairs.append((Node(control, name, enabled is not False, identifier, classes, link), element))
             below = items(children)
+            if role == "AXTable":
+                below = [child for child in below if attribute(child, "AXRole") == "AXRow"]
             if role == "AXHeading" or control == OPTION and role == "AXStaticText":
                 return  # their words are their name
             if control == LINK and len(below) == 1 and attribute(below[0], "AXRole") == "AXStaticText":
                 return
             for child in below:
                 visit(child, depth + 1, role == "AXList")
+            if role == "AXCell" and not name:
+                within = "".join(node.name for node, _ in pairs[at + 1:] if node.type == TEXT)
+                pairs[at] = (pairs[at][0]._replace(name=within), element)
         visit(root, 0, False)
         return pairs
 
@@ -473,6 +490,10 @@ class Window:
         element = self.element(choose)
         if element is None:
             return False
+        if attribute(element, "AXEnabled") is False:
+            element = wait_for(lambda: self._switched_on(choose), PRESS_SECONDS, every=.05)
+            if element is None:
+                raise Unanswered("switched off")
         error = AXUIElementPerformAction(element, "AXPress")
         if error == UNSUPPORTED:
             # What can only be selected, as an entry of a list.
@@ -482,6 +503,69 @@ class Window:
         if error != 0:
             raise Unanswered(error)
         return True
+
+    def text_between(self, after, before, without=()):
+        """The words of the page from the end of one element to the start of another, a line for
+        each block, leaving out what the elements in `without` say. "" where the page gives none.
+
+        The system gives the words as one run with no break between blocks. Where each block ends
+        it can say, so both that and what to leave out are measured as lengths from the start.
+        """
+        web = self._web_area()
+        if web is None:
+            return ""
+
+        def asked(name, of):
+            error, value = AXUIElementCopyParameterizedAttributeValue(web, name, of, None)
+            return value if error == 0 else None
+
+        def ends(element):
+            span = asked("AXTextMarkerRangeForUIElement", element)
+            if span is None:
+                return None, None
+            return AXTextMarkerRangeCopyStartMarker(span), AXTextMarkerRangeCopyEndMarker(span)
+
+        start, end = ends(after)[1], ends(before)[0]
+        if start is None or end is None:
+            return ""
+
+        def upto(marker):
+            span = asked("AXTextMarkerRangeForUnorderedTextMarkers", [start, marker])
+            return words(asked("AXStringForTextMarkerRange", span)) if span is not None else ""
+
+        whole = upto(end)
+        breaks, marker, stuck = set(), start, 0
+        while whole and stuck < 3:
+            marker = asked("AXNextParagraphEndTextMarkerForTextMarker", marker)
+            if marker is None:
+                break
+            length = len(upto(marker))
+            if length >= len(whole):
+                break
+            stuck = stuck + 1 if length in breaks else 0
+            breaks.add(length)
+        dropped = set()
+        for element in without:
+            first, last = ends(element)
+            if first is not None and (words_of := upto(last)[len(upto(first)):]):
+                at = len(upto(first))
+                dropped.update(range(at, at + len(words_of)))
+        lines, line = [], []
+        for at, letter in enumerate(whole):
+            if at in breaks:
+                lines.append("".join(line))
+                line = []
+            if at not in dropped:
+                line.append(letter)
+        lines.append("".join(line))
+        return "\n".join(line for line in lines if line.replace("\ufffc", "").strip())
+
+    def _switched_on(self, choose):
+        """The element once it can be pressed. A press on one that is switched off is reported
+        here as done and does nothing, where UI Automation raises. The pages switch some buttons
+        off for a moment, and these reads are quick enough to meet one."""
+        element = self.element(choose)
+        return element if element is not None and attribute(element, "AXEnabled") is not False else None
 
     def _pattern(self, element, number, name):
         """The selection (10010) or the range (10003) of an element, None for one that has none.
